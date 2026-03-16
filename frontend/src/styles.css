@@ -115,6 +115,15 @@ img {
   padding: 28px;
 }
 
+.secondary-button {
+  margin-top: 12px;
+  padding: 12px 18px;
+  border-radius: 999px;
+  background: #e2ece5;
+  color: #153027;
+  font-weight: 700;
+}
+
 .hero-card span,
 .product-meta span,
 .eyebrow {
@@ -206,6 +215,11 @@ img {
   top: 24px;
 }
 
+.auth-stack {
+  display: grid;
+  gap: 18px;
+}
+
 .panel-card {
   padding: 22px;
 }
@@ -286,6 +300,31 @@ img {
 .feedback.success {
   background: rgba(56, 148, 93, 0.12);
   color: #174e2d;
+}
+
+.orders-list,
+.order-items {
+  display: grid;
+  gap: 12px;
+}
+
+.order-card {
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(242, 244, 239, 0.95);
+}
+
+.order-meta {
+  margin: 6px 0 0;
+  color: #4a6257;
+  font-size: 0.95rem;
+}
+
+.order-item-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: #274236;
 }
 
 .hero-cta:hover,

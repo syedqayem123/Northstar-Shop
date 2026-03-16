@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import java.util.List;
 
 public record OrderRequest(
+        @NotNull Long userId,
         @Valid @NotNull CustomerRequest customer,
         @Valid @NotEmpty List<OrderItemRequest> items
 ) {
