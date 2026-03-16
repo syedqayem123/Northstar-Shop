@@ -2,6 +2,8 @@ package com.ecommerce.backend.order;
 
 import com.ecommerce.backend.product.Product;
 import com.ecommerce.backend.product.ProductService;
+import com.ecommerce.backend.user.AuthService;
+import com.ecommerce.backend.user.UserEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -9,7 +11,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,15 +22,23 @@ public class OrderService {
 
     private final Map<Long, Product> productsById;
     private final OrderRepository orderRepository;
+    private final AuthService authService;
 
-    public OrderService(ProductService productService, OrderRepository orderRepository) {
+    public OrderService(ProductService productService, OrderRepository orderRepository, AuthService authService) {
         this.productsById = productService.findAll().stream()
                 .collect(Collectors.toUnmodifiableMap(Product::id, Function.identity()));
         this.orderRepository = orderRepository;
+        this.authService = authService;
     }
 
     @Transactional
     public OrderResponse createOrder(OrderRequest request) {
+        UserEntity user = authService.findById(request.userId());
+        String normalizedEmail = request.customer().email().trim().toLowerCase();
+        if (!user.getEmail().equalsIgnoreCase(normalizedEmail)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Checkout email must match the logged-in user.");
+        }
+
         List<OrderItem> orderItems = request.items().stream()
                 .map(item -> {
                     Product product = getProduct(item.productId());
@@ -59,6 +68,7 @@ public class OrderService {
         order.setCountry(request.customer().country());
         order.setTotal(total);
         order.setCreatedAt(createdAt);
+        order.setUser(user);
         orderItems.forEach(order::addItem);
 
         OrderEntity savedOrder = orderRepository.save(order);
@@ -70,27 +80,15 @@ public class OrderService {
     @Transactional(readOnly = true)
     public List<OrderSummaryResponse> findAll() {
         return orderRepository.findAll().stream()
-                .sorted(Comparator.comparing(OrderEntity::getCreatedAt).reversed())
-                .map(order -> new OrderSummaryResponse(
-                        order.getId(),
-                        order.getOrderNumber(),
-                        order.getCustomerFirstName(),
-                        order.getCustomerLastName(),
-                        order.getCustomerEmail(),
-                        order.getAddress(),
-                        order.getCity(),
-                        order.getCountry(),
-                        order.getTotal(),
-                        order.getCreatedAt(),
-                        order.getItems().stream()
-                                .map(item -> new OrderItemResponse(
-                                        item.getProductId(),
-                                        item.getProductName(),
-                                        item.getPrice(),
-                                        item.getQuantity()
-                                ))
-                                .toList()
-                ))
+                .map(this::toSummary)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrderSummaryResponse> findByUserId(Long userId) {
+        authService.findById(userId);
+        return orderRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .map(this::toSummary)
                 .toList();
     }
 
@@ -103,5 +101,28 @@ public class OrderService {
             );
         }
         return product;
+    }
+
+    private OrderSummaryResponse toSummary(OrderEntity order) {
+        return new OrderSummaryResponse(
+                order.getId(),
+                order.getOrderNumber(),
+                order.getCustomerFirstName(),
+                order.getCustomerLastName(),
+                order.getCustomerEmail(),
+                order.getAddress(),
+                order.getCity(),
+                order.getCountry(),
+                order.getTotal(),
+                order.getCreatedAt(),
+                order.getItems().stream()
+                        .map(item -> new OrderItemResponse(
+                                item.getProductId(),
+                                item.getProductName(),
+                                item.getPrice(),
+                                item.getQuantity()
+                        ))
+                        .toList()
+        );
     }
 }

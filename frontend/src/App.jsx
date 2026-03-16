@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 const API_BASE_URL = "http://localhost:8080/api";
+const SESSION_STORAGE_KEY = "northstar-user";
 
 const initialCheckout = {
   firstName: "",
@@ -9,6 +10,13 @@ const initialCheckout = {
   address: "",
   city: "",
   country: ""
+};
+
+const initialAuth = {
+  firstName: "",
+  lastName: "",
+  email: "",
+  password: ""
 };
 
 function formatCurrency(value) {
@@ -21,10 +29,20 @@ function formatCurrency(value) {
 function App() {
   const [products, setProducts] = useState([]);
   const [cart, setCart] = useState([]);
-  const [checkout, setCheckout] = useState(initialCheckout);
+  const [checkout, setCheckout] = useState(() => ({ ...initialCheckout }));
+  const [loginForm, setLoginForm] = useState(() => ({ ...initialAuth }));
+  const [registerForm, setRegisterForm] = useState(() => ({ ...initialAuth }));
+  const [user, setUser] = useState(() => {
+    const storedUser = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    return storedUser ? JSON.parse(storedUser) : null;
+  });
+  const [orders, setOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
   const [error, setError] = useState("");
+  const [authError, setAuthError] = useState("");
   const [orderResult, setOrderResult] = useState(null);
 
   useEffect(() => {
@@ -45,6 +63,47 @@ function App() {
 
     loadProducts();
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      setOrders([]);
+      setCheckout({ ...initialCheckout });
+      return;
+    }
+
+    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user));
+    setCheckout((current) => ({
+      ...current,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email
+    }));
+  }, [user]);
+
+  useEffect(() => {
+    async function loadOrders() {
+      if (!user) {
+        return;
+      }
+
+      setOrdersLoading(true);
+      try {
+        const response = await fetch(`${API_BASE_URL}/orders/my?userId=${user.id}`);
+        if (!response.ok) {
+          throw new Error("Unable to load your orders right now.");
+        }
+        const data = await response.json();
+        setOrders(data);
+      } catch (requestError) {
+        setError(requestError.message);
+      } finally {
+        setOrdersLoading(false);
+      }
+    }
+
+    loadOrders();
+  }, [user, orderResult]);
 
   const cartItems = useMemo(() => {
     return cart.map((item) => {
@@ -106,6 +165,7 @@ function App() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
+          userId: user.id,
           customer: checkout,
           items: cart
         })
@@ -119,12 +179,60 @@ function App() {
       const data = await response.json();
       setOrderResult(data);
       setCart([]);
-      setCheckout(initialCheckout);
+      setCheckout((current) => ({
+        ...current,
+        address: "",
+        city: "",
+        country: ""
+      }));
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleAuthSubmit(event, mode) {
+    event.preventDefault();
+    setAuthLoading(true);
+    setAuthError("");
+
+    const formData = mode === "login" ? loginForm : registerForm;
+    const endpoint = mode === "login" ? "login" : "register";
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(formData)
+      });
+
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.message || `Unable to ${mode}.`);
+      }
+
+      const data = await response.json();
+      setUser(data);
+      setOrderResult(null);
+      setAuthError("");
+      setLoginForm((current) => ({ ...current, password: "", email: data.email }));
+      setRegisterForm({ ...initialAuth });
+    } catch (requestError) {
+      setAuthError(requestError.message);
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  function logout() {
+    setUser(null);
+    setCart([]);
+    setOrderResult(null);
+    setError("");
+    setAuthError("");
   }
 
   return (
@@ -142,9 +250,22 @@ function App() {
           </a>
         </div>
         <div className="hero-card">
-          <span>Fast checkout</span>
-          <strong>{cart.reduce((sum, item) => sum + item.quantity, 0)} items in cart</strong>
-          <p>Start with this starter app and extend it with auth, payments, and persistence.</p>
+          <span>{user ? "Signed in" : "Account access"}</span>
+          <strong>
+            {user
+              ? `${user.firstName} ${user.lastName}`
+              : `${cart.reduce((sum, item) => sum + item.quantity, 0)} items in cart`}
+          </strong>
+          <p>
+            {user
+              ? `Logged in as ${user.email}. Your order history is ready below.`
+              : "Create an account or log in to see the products you have ordered."}
+          </p>
+          {user ? (
+            <button className="secondary-button" onClick={logout}>
+              Log out
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -186,6 +307,75 @@ function App() {
         </section>
 
         <aside className="checkout-panel">
+          {!user ? (
+            <section className="panel-card auth-stack">
+              <div className="section-heading compact">
+                <p className="eyebrow">Account</p>
+                <h2>Login or register</h2>
+              </div>
+
+              <form className="checkout-form" onSubmit={(event) => handleAuthSubmit(event, "login")}>
+                <input
+                  type="email"
+                  placeholder="Email address"
+                  value={loginForm.email}
+                  onChange={(event) => setLoginForm({ ...loginForm, email: event.target.value })}
+                  required
+                />
+                <input
+                  type="password"
+                  placeholder="Password"
+                  value={loginForm.password}
+                  onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })}
+                  required
+                />
+                <button type="submit" disabled={authLoading}>
+                  {authLoading ? "Signing in..." : "Log in"}
+                </button>
+              </form>
+
+              <form className="checkout-form" onSubmit={(event) => handleAuthSubmit(event, "register")}>
+                <div className="form-grid">
+                  <input
+                    placeholder="First name"
+                    value={registerForm.firstName}
+                    onChange={(event) =>
+                      setRegisterForm({ ...registerForm, firstName: event.target.value })
+                    }
+                    required
+                  />
+                  <input
+                    placeholder="Last name"
+                    value={registerForm.lastName}
+                    onChange={(event) =>
+                      setRegisterForm({ ...registerForm, lastName: event.target.value })
+                    }
+                    required
+                  />
+                </div>
+                <input
+                  type="email"
+                  placeholder="Email address"
+                  value={registerForm.email}
+                  onChange={(event) => setRegisterForm({ ...registerForm, email: event.target.value })}
+                  required
+                />
+                <input
+                  type="password"
+                  placeholder="Create password"
+                  value={registerForm.password}
+                  onChange={(event) => setRegisterForm({ ...registerForm, password: event.target.value })}
+                  required
+                />
+                <button type="submit" disabled={authLoading}>
+                  {authLoading ? "Creating..." : "Create account"}
+                </button>
+              </form>
+
+              {authError ? <p className="feedback error">{authError}</p> : null}
+            </section>
+          ) : (
+            <>
           <section className="panel-card">
             <div className="section-heading compact">
               <p className="eyebrow">Your cart</p>
@@ -250,9 +440,7 @@ function App() {
                 type="email"
                 placeholder="Email address"
                 value={checkout.email}
-                onChange={(event) =>
-                  setCheckout({ ...checkout, email: event.target.value })
-                }
+                readOnly
                 required
               />
               <input
@@ -296,6 +484,43 @@ function App() {
               </div>
             ) : null}
           </section>
+
+          <section className="panel-card">
+            <div className="section-heading compact">
+              <p className="eyebrow">My orders</p>
+              <h2>Ordered products</h2>
+            </div>
+
+            {ordersLoading ? (
+              <p className="status-card">Loading your order history...</p>
+            ) : orders.length === 0 ? (
+              <p className="status-card">You have not placed an order yet.</p>
+            ) : (
+              <div className="orders-list">
+                {orders.map((order) => (
+                  <article key={order.id} className="order-card">
+                    <div className="summary-row">
+                      <strong>{order.orderNumber}</strong>
+                      <span>{formatCurrency(order.total)}</span>
+                    </div>
+                    <p className="order-meta">
+                      {new Date(order.createdAt).toLocaleString("en-US")}
+                    </p>
+                    <div className="order-items">
+                      {order.items.map((item) => (
+                        <div key={`${order.id}-${item.productId}`} className="order-item-row">
+                          <span>{item.productName}</span>
+                          <span>x{item.quantity}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+            </>
+          )}
         </aside>
       </main>
     </div>
